@@ -540,7 +540,18 @@
 
   .legend-list .swatch { width: 12px; height: 12px; flex: none; }
 
-  .legend-list .pct { margin-left: auto; font-weight: 600; color: var(--ink); }
+  .legend-list .val {
+    margin-left: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    text-align: right;
+    line-height: 1.3;
+  }
+
+  .legend-list .pct { font-weight: 600; color: var(--ink); }
+
+  .legend-list .detail { font-size: 0.6875rem; color: var(--ink-3); }
 
   .driver {
     margin: 0;
@@ -644,6 +655,14 @@
           <p>Como o A40v3 transmite e quanto tempo o ativo fica em movimento.</p>
         </div>
 
+        <div class="fields">
+          <div class="field">
+            <label for="fwVersion">Versão do firmware</label>
+            <select id="fwVersion"></select>
+            <span class="hint" id="fwVersionHint"></span>
+          </div>
+        </div>
+
         <fieldset>
           <span class="legend">Modo de transmissão</span>
           <div class="segmented">
@@ -706,10 +725,13 @@
           <div class="field">
             <label for="rxWindow">Escuta de comandos</label>
             <select id="rxWindow">
-              <option value="0">Desativada</option>
+              <option value="0">Desativado</option>
               <option value="1">1 s após cada posição</option>
               <option value="2" selected>2 s após cada posição</option>
+              <option value="3">3 s após cada posição</option>
+              <option value="4">4 s após cada posição</option>
               <option value="5">5 s após cada posição</option>
+              <option value="10">10 s após cada posição</option>
             </select>
             <span class="hint">Tempo que o A40v3 fica ouvindo comandos remotos.</span>
           </div>
@@ -800,6 +822,7 @@
     <h3>Sobre esta estimativa</h3>
     <ul>
       <li>Vale para um A40v3 em operação normal, com bateria nova e temperatura ambiente.</li>
+      <li id="startStopNote">Partidas e paradas: considera 2 eventos por hora em movimento, ou seja, 24 eventos por dia com 12 h em movimento e 48 com 24 h.</li>
       <li>Não considera acionamentos de emergência, eventos de ângulo ou de remoção do módulo, nem sessões de configuração por Bluetooth, que são eventuais e dependem do uso.</li>
       <li>A faixa mostrada cobre a variação normal entre equipamentos e condições de instalação. Use o valor central para planejamento e o limite inferior para garantia de campo.</li>
       <li>Temperaturas abaixo de 0 °C ou acima de 45 °C de forma prolongada reduzem a autonomia.</li>
@@ -825,20 +848,52 @@
     /* Release history, newest first. Add an entry for every published change;
        the version shown on the page is always the newest one. */
     var CHANGELOG = [
+      { version: "1.1.0", note: "Seleção da versão do firmware; escuta de comandos de 0 a 10 s; transmissões e tempos no resumo de consumo; partidas e paradas proporcionais ao tempo em movimento a partir do firmware 2.2.0" },
       { version: "1.0.1", note: "Melhorias no cálculo das transmissões P2P" },
       { version: "1.0.0", note: "Versão inicial" }
     ];
     var DOC_VERSION = CHANGELOG[0].version;
 
     /* ---- device power model (internal, never surfaced to the user) ---- */
-    /* Assumed start/stop cycles per day. Deliberately not exposed: the customer
-       configures intervals, not driving behaviour. Each cycle is two transitions. */
-    var START_STOP_CYCLES_PER_DAY = 4;
+    /* Start/stop transitions per hour of movement. Deliberately not exposed:
+       the customer configures intervals, not driving behaviour. Grows with the
+       time moving: 24/day with 12 h moving, 48/day with 24 h, zero at 0 h. */
+    var TRANSITIONS_PER_HOUR = 2;
     var TX_MA = 130;
     var RX_MA = 10;
     var USABLE_MAH = 1850 * 0.85;
     var WAN_RX_SEC = 0.12;
-    var SLEEP_UA = { best: 10, typ: 18, worst: 28 };
+    /* Firmware releases covered by the calculator, newest first, taken from the
+       firmware ReleaseNotes.txt (2.1.7 onwards). sleepUa is the typical sleep
+       current of that release; bleSleepUa, when set, replaces it in beacon
+       mode. startStopCycles, when set, keeps the original
+       model of a fixed number of start/stop cycles per day (two transitions
+       each) instead of the proportional one. Add an entry for every new
+       firmware version that goes to the field. */
+    var FIRMWARE = [
+      { version: "2.2.0", date: "11/09/2026", sleepUa: 10, bleSleepUa: 15 },
+      { version: "2.1.7", date: "08/06/2026", sleepUa: 100, startStopCycles: 4 }
+    ];
+    /* Field spread around the typical sleep current (unit-to-unit and installation variation) */
+    var SLEEP_SPREAD = { best: 10 / 18, worst: 28 / 18 };
+
+    function firmware() {
+      var v = els.fwVersion.value;
+      for (var i = 0; i < FIRMWARE.length; i++) {
+        if (FIRMWARE[i].version === v) { return FIRMWARE[i]; }
+      }
+      return FIRMWARE[0];
+    }
+
+    /* Typical sleep current of a release in the selected transmission mode */
+    function typicalSleepUa(fw) {
+      return mode() === "ble" && fw.bleSleepUa !== undefined ? fw.bleSleepUa : fw.sleepUa;
+    }
+
+    function sleepUa() {
+      var typ = typicalSleepUa(firmware());
+      return { best: typ * SLEEP_SPREAD.best, typ: typ, worst: typ * SLEEP_SPREAD.worst };
+    }
 
     /* BLE beacon: default advertising interval from the profile (beacons.transmission.interval) */
     var BLE_ADV_INTERVAL_MS = 1000;
@@ -880,6 +935,7 @@
     /* ---- dom ---- */
     var $ = function (id) { return document.getElementById(id); };
     var els = {
+      fwVersion: $("fwVersion"), fwVersionHint: $("fwVersionHint"), startStopNote: $("startStopNote"),
       movingHours: $("movingHours"), movingOut: $("movingOut"), stoppedOut: $("stoppedOut"),
       wanMoving: $("wanMoving"), wanStopped: $("wanStopped"),
       p2pMoving: $("p2pMoving"), p2pStopped: $("p2pStopped"), rxWindow: $("rxWindow"),
@@ -923,38 +979,64 @@
       var statusSec = m === "ble" ? 0 : parseFloat(els.statusInterval.value);
 
       var out = { p2pTx: 0, wanTx: 0, rx: 0, status: 0, adv: 0, events: 0 };
+      /* Daily activity behind each energy share: transmissions per segment and
+         seconds spent on air / listening. Shown under the breakdown percentages. */
+      var count = { p2pTx: 0, wanTx: 0, status: 0, events: 0, adv: 0 };
+      var txSec = 0, rxTotalSec = 0;
+
+      /* Status and start/stop events go out on every enabled link at once
+         (lora_cfg_process_report_status schedules both P2P and WAN), so their
+         count is per trigger, not per radio packet. */
+      var countOnce = { status: true, events: true };
+      var counted = {};
+
+      function tx(key, n, sf, bw, bytes) {
+        var t = airtimeSec(sf, bw, bytes);
+        out[key] += n * t * TX_MA;
+        if (!countOnce[key] || !counted[key]) { count[key] += n; }
+        counted[key] = true;
+        txSec += n * t;
+      }
+
+      function listen(n, sec) {
+        out.rx += n * sec * RX_MA;
+        rxTotalSec += n * sec;
+      }
 
       /* Every moving<->stopped transition fires appGenerateEventPacket(force_tx=true),
          which sends a full P2P position packet plus a LoRaWAN event uplink.
-         One start/stop cycle is two transitions. Beacon mode sends nothing:
+         A device that never moves sends none. Beacon mode sends nothing:
          appGenerateEventPacket returns early when the mode is not APP_NORMAL_LORA. */
-      var transitions = m === "ble" ? 0 : 2 * START_STOP_CYCLES_PER_DAY;
+      var cycles = firmware().startStopCycles;
+      var transitions = m === "ble" ? 0
+        : cycles !== undefined ? 2 * cycles
+        : TRANSITIONS_PER_HOUR * movH;
 
       if (m === "p2p" || m === "ambos") {
         var mov = num(els.p2pMoving, 15);
         var stop = num(els.p2pStopped, 15);
         var n = (mov ? movH * 3600 / mov : 0) + (stop ? stopH * 3600 / stop : 0);
-        out.p2pTx += n * airtimeSec(P2P_SF, P2P_BW, P2P_POS_BYTES) * TX_MA;
-        out.rx += n * rxSec * RX_MA;
+        tx("p2pTx", n, P2P_SF, P2P_BW, P2P_POS_BYTES);
+        listen(n, rxSec);
       }
 
       if (m === "wan" || m === "ambos") {
         var wMov = num(els.wanMoving, 15);
         var wStop = num(els.wanStopped, 15);
         var wn = (wMov ? movH * 3600 / wMov : 0) + (wStop ? stopH * 3600 / wStop : 0);
-        out.wanTx += wn * airtimeSec(WAN_SF, WAN_BW, WAN_POS_BYTES) * TX_MA;
-        out.rx += wn * WAN_RX_SEC * RX_MA;
+        tx("wanTx", wn, WAN_SF, WAN_BW, WAN_POS_BYTES);
+        listen(wn, WAN_RX_SEC);
       }
 
       if (statusSec > 0) {
         var sn = 86400 / statusSec;
         if (m === "p2p" || m === "ambos") {
-          out.status += sn * airtimeSec(P2P_SF, P2P_BW, P2P_STATUS_BYTES) * TX_MA;
-          out.rx += sn * rxSec * RX_MA;
+          tx("status", sn, P2P_SF, P2P_BW, P2P_STATUS_BYTES);
+          listen(sn, rxSec);
         }
         if (m === "wan" || m === "ambos") {
-          out.status += sn * airtimeSec(WAN_SF, WAN_BW, WAN_STATUS_BYTES) * TX_MA;
-          out.rx += sn * WAN_RX_SEC * RX_MA;
+          tx("status", sn, WAN_SF, WAN_BW, WAN_STATUS_BYTES);
+          listen(sn, WAN_RX_SEC);
         }
       }
 
@@ -962,20 +1044,25 @@
         var p = BLE_POWER[els.blePower.value] || BLE_POWER[10];
         var events = 86400 / (BLE_ADV_INTERVAL_MS / 1000);
         out.adv = events * (BLE_ADV_FIXED_MAS + BLE_ADV_TX_SEC * p.ma);
+        count.adv = events;
+        txSec += events * BLE_ADV_TX_SEC;
       }
 
       if (transitions > 0) {
         if (m === "p2p" || m === "ambos") {
-          out.events += transitions * airtimeSec(P2P_SF, P2P_BW, P2P_POS_BYTES) * TX_MA;
-          out.rx += transitions * rxSec * RX_MA;
+          tx("events", transitions, P2P_SF, P2P_BW, P2P_POS_BYTES);
+          listen(transitions, rxSec);
         }
         if (m === "wan" || m === "ambos") {
-          out.events += transitions * airtimeSec(WAN_SF, WAN_BW, WAN_POS_BYTES) * TX_MA;
-          out.rx += transitions * WAN_RX_SEC * RX_MA;
+          tx("events", transitions, WAN_SF, WAN_BW, WAN_POS_BYTES);
+          listen(transitions, WAN_RX_SEC);
         }
       }
 
       out.active = out.p2pTx + out.wanTx + out.rx + out.status + out.adv + out.events;
+      out.count = count;
+      out.rxSec = rxTotalSec;
+      out.idleSec = Math.max(0, 86400 - txSec - rxTotalSec);
       return out;
     }
 
@@ -1004,6 +1091,37 @@
         advice: "É o consumo de base do equipamento: o perfil já está bem dimensionado." }
     ];
 
+    function fmtCount(v) {
+      if (v < 10) { return fmt(v, v % 1 ? 1 : 0); }
+      if (v < 1000) { return fmt(v, 0); }
+      if (v < 1e6) { return fmt(v / 1000, v < 1e4 ? 1 : 0) + " mil"; }
+      return fmt(v / 1e6, v < 1e7 ? 1 : 0) + " mi";
+    }
+
+    function fmtDuration(sec) {
+      if (sec < 60) { return fmt(sec, sec < 10 && sec % 1 ? 1 : 0) + " s"; }
+      if (sec < 3600) { return fmt(sec / 60, sec < 600 ? 1 : 0) + " min"; }
+      if (sec < 172800) { return fmt(sec / 3600, sec < 36000 ? 1 : 0) + " h"; }
+      return fmt(sec / 86400, 0) + " dias";
+    }
+
+    /* Activity behind a breakdown segment: transmissions for tx bands,
+       time for listening and sleep; per day and over the estimated autonomy. */
+    function activity(key, b, days) {
+      if (key === "rx") {
+        return fmtDuration(b.rxSec) + "/dia · " + fmtDuration(b.rxSec * days) + " no total";
+      }
+      if (key === "idle") {
+        var h = Math.floor(b.idleSec / 3600);
+        var min = Math.floor((b.idleSec - h * 3600) / 60);
+        return h + " h " + min + " min/dia";
+      }
+      var n = b.count[key];
+      if (!n) { return ""; }
+      var perLink = mode() === "ambos" && (key === "status" || key === "events") ? " por rede" : "";
+      return fmtCount(n) + " tx/dia" + perLink + " · " + fmtCount(n * days) + " no total";
+    }
+
     function render() {
       var m = mode();
       els.cardWan.hidden = !(m === "wan" || m === "ambos");
@@ -1023,10 +1141,17 @@
         el.textContent = humanize(num(src, 15));
       });
 
+      var fw = firmware();
+      var sleep = sleepUa();
+      els.startStopNote.textContent = fw.startStopCycles !== undefined
+        ? "Partidas e paradas: considera " + fw.startStopCycles + " partidas e " + fw.startStopCycles + " paradas por dia."
+        : "Partidas e paradas: considera 2 eventos por hora em movimento, ou seja, 24 eventos por dia com 12 h em movimento e 48 com 24 h.";
+      els.fwVersionHint.textContent = "Lançada em " + fw.date + ".";
+
       var b = budget();
-      var typ = yearsFor(b, SLEEP_UA.typ);
-      var best = yearsFor(b, SLEEP_UA.best);
-      var worst = yearsFor(b, SLEEP_UA.worst);
+      var typ = yearsFor(b, sleep.typ);
+      var best = yearsFor(b, sleep.best);
+      var worst = yearsFor(b, sleep.worst);
 
       if (typ.years >= YEARS_CAP) {
         els.figureValue.textContent = YEARS_CAP + "+";
@@ -1054,7 +1179,7 @@
 
       var parts = {
         adv: b.adv, p2pTx: b.p2pTx, wanTx: b.wanTx, events: b.events, rx: b.rx, status: b.status,
-        idle: 86400 * SLEEP_UA.typ / 1000
+        idle: 86400 * sleep.typ / 1000
       };
       var total = SEGMENTS.reduce(function (s, seg) { return s + parts[seg.key]; }, 0) || 1;
 
@@ -1081,7 +1206,17 @@
         var pct = document.createElement("span");
         pct.className = "pct";
         pct.textContent = fmt(share, 0) + "%";
-        li.appendChild(sw); li.appendChild(name); li.appendChild(pct);
+        var val = document.createElement("span");
+        val.className = "val";
+        val.appendChild(pct);
+        var detail = activity(seg.key, b, typ.years * 365.25);
+        if (detail) {
+          var small = document.createElement("span");
+          small.className = "detail";
+          small.textContent = detail;
+          val.appendChild(small);
+        }
+        li.appendChild(sw); li.appendChild(name); li.appendChild(val);
         els.legend.appendChild(li);
       });
 
@@ -1090,6 +1225,12 @@
 
       var alerts = [];
       var st = parseFloat(els.statusInterval.value);
+      var newest = FIRMWARE[0];
+      if (typicalSleepUa(fw) > typicalSleepUa(newest)) {
+        var gain = yearsFor(b, typicalSleepUa(newest)).years / typ.years;
+        alerts.push(["Atualizar o firmware para a versão " + newest.version +
+          " multiplica a autonomia por cerca de " + fmt(gain, 1) + "×.", false]);
+      }
       if (m === "ble" && parseFloat(els.blePower.value) >= 12) {
         alerts.push(["Potência de anúncio alta: só vale a pena se os leitores estiverem distantes. Cada degrau de potência encurta a autonomia de forma perceptível.", false]);
       }
@@ -1115,6 +1256,13 @@
 
       els.specCurrent.textContent = "Consumo médio " + fmt(typ.mahDay / 24 * 1000, 0) + " µA";
     }
+
+    FIRMWARE.forEach(function (fw, i) {
+      var opt = document.createElement("option");
+      opt.value = fw.version;
+      opt.textContent = fw.version + (i === 0 ? " — mais recente" : "");
+      els.fwVersion.appendChild(opt);
+    });
 
     ["docVersion", "docVersionFoot"].forEach(function (id) {
       var el = $(id);
