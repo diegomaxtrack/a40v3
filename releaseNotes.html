@@ -678,6 +678,36 @@
 
     <details class="version-group" open>
       <summary>
+        <span class="version-group-label">Versão 2.2.x</span>
+        <span class="version-group-meta">1 versão</span>
+      </summary>
+      <div class="version-group-body">
+
+    <article class="release">
+      <div class="release-head">
+        <p class="release-version">Versão 2.2.0</p>
+        <span class="release-date">07/12/2026</span>
+      </div>
+      <ul>
+        <li>Economia de bateria: a conexão Bluetooth é encerrada automaticamente após 5 minutos, evitando consumo desnecessário caso a sessão seja deixada aberta.</li>
+        <li>Economia de bateria: intervalo de anúncio Bluetooth (advertising) aumentado de 1 s para 3 s.</li>
+        <li>Economia de bateria: no despertar do modo estoque via Bluetooth, a sessão é limitada a 5 minutos mesmo com o equipamento em movimento; ao final, o equipamento volta ao modo estoque, exceto se a saída do modo estoque tiver sido solicitada durante a sessão.</li>
+        <li>Economia de bateria: no modo Bluetooth, o rádio LoRa é mantido em repouso e os barramentos I2C/SPI são desligados quando não estão em uso.</li>
+        <li>Otimização do uso de memória RAM, aumentando a estabilidade das comunicações Bluetooth.</li>
+        <li>Maior robustez no tratamento dos temporizadores internos, evitando corrupção de memória sob carga elevada.</li>
+        <li>O equipamento passa a reportar o tempo total de uso do Bluetooth, permitindo acompanhar o impacto das conexões no consumo da bateria.</li>
+        <li>Maior precisão na indicação do nível de bateria, com correção no cálculo do percentual restante.</li>
+        <li>Tensão da bateria mais estável: a leitura passa a ser feita com o rádio em repouso, com filtragem das amostras, e o valor informado não sobe mais entre leituras (exceto na troca da bateria), acompanhando a descarga real.</li>
+        <li>Modo estoque acionado pelo botão passa a transmitir o pacote de confirmação (flag de estoque ativo), em LoRaWAN e/ou P2P, conforme os modos habilitados.</li>
+        <li>Entrada no modo estoque aguarda também o fim da transmissão LoRa P2P, evitando a perda do pacote de confirmação.</li>
+      </ul>
+    </article>
+
+      </div>
+    </details>
+
+    <details class="version-group">
+      <summary>
         <span class="version-group-label">Versão 2.1.x</span>
         <span class="version-group-meta">8 versões</span>
       </summary>
